@@ -61,7 +61,7 @@ service cloud.firestore {
       match /feedTransactions/{txId} {
         allow read: if isAuthenticated() && hasFarmAccess(farmId);
         allow create: if isAuthenticated() && hasFarmAccess(farmId);
-        allow update, delete: if isAdmin() || (isUserActive() && hasRole('supervisor') && hasFarmAccess(farmId));
+        allow update, delete: if isAdmin();
       }
 
       match /birdTransactions/{txId} {
