@@ -22,6 +22,14 @@ service-account.json
 backend/service-account.json
 *serviceAccount*.json
 *service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+SAI_Happy_Farms_Credential_Handover_Sheet.docx
+*Credential*Handover*
+.env.seed*
+seed-passwords*.json
 
 # Logs & Coverage
 *.log
@@ -37,4 +45,15 @@ scratch/
 backend/scratch/
 ~$*
 *.tmp
+**/__pycache__/
+*.pyc
+frontend/vite.config.ts.timestamp-*.mjs
+frontend/src/temp/
+
+# Local backup, preservation & recovered clones
+.rollback-preservation-*/
+backend_backup_safety_*/
+frontend-experimental-backup/
+frontend-production-baseline/
+happy_farm_erp_backend_recovered/
 

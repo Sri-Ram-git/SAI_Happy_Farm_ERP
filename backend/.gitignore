@@ -1,8 +1,30 @@
 node_modules/
 dist/
+
+# Environment files & Secrets
 .env
+.env.*
+!.env.example
 service-account.json
+*serviceAccount*.json
+*service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs, Coverage & Cache
 *.log
 coverage/
+__pycache__/
+scripts/__pycache__/
+*.pyc
+
+# IDE
 .vscode/
 .idea/
+
+# Temporary scratch & Office lock files
+scratch/
+~$*
+*.tmp
