@@ -5,6 +5,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { ProtectedManagementRoute } from './components/ProtectedManagementRoute';
 import { ErrorBoundary } from './components/dashboard/ErrorBoundary';
 import { LoginPage } from './pages/LoginPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { FarmerFormPage } from './pages/FarmerFormPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { ManagementLoginPage } from './pages/management/ManagementLoginPage';
@@ -46,6 +47,7 @@ function AppRoutes() {
     <Routes>
       {/* Farmer routes - EXACTLY as before */}
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/unauthorized" element={<UnauthorizedPage />} />
       <Route
         path="/farmer/form"

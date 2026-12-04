@@ -5,12 +5,14 @@ import { getUserByUid } from '../../services/userDataService';
 import { normalizeRole } from '../../utils/normalizeRole';
 import { validateEmail } from '../../utils/validationRules';
 import { auth } from '../../config/firebase';
+import { ForgotPasswordForm } from '../../components/ForgotPasswordForm';
 
 export function ManagementLoginPage() {
   const [activeTab, setActiveTab] = useState<'supervisor' | 'admin'>('supervisor');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
@@ -115,18 +117,29 @@ export function ManagementLoginPage() {
         <div className="role-selector">
           <button
             className={`role-btn ${activeTab === 'supervisor' ? 'role-btn--active' : ''}`}
-            onClick={() => { setActiveTab('supervisor'); setError(''); setShowPassword(false); }}
+            onClick={() => { setActiveTab('supervisor'); setError(''); setShowPassword(false); setShowForgotPassword(false); }}
           >
             Supervisor
           </button>
           <button
             className={`role-btn ${activeTab === 'admin' ? 'role-btn--active' : ''}`}
-            onClick={() => { setActiveTab('admin'); setError(''); setShowPassword(false); }}
+            onClick={() => { setActiveTab('admin'); setError(''); setShowPassword(false); setShowForgotPassword(false); }}
           >
             Admin
           </button>
         </div>
 
+        {showForgotPassword ? (
+          <ForgotPasswordForm
+            initialEmail={email}
+            redirectPath="/management/login"
+            localized={false}
+            onBack={() => {
+              setShowForgotPassword(false);
+              setError('');
+            }}
+          />
+        ) : (
         <div className="auth-card">
           <form onSubmit={handleLogin}>
             <div className="field">
@@ -177,6 +190,20 @@ export function ManagementLoginPage() {
               </div>
             </div>
 
+            <div className="auth-card-footer-info auth-card-footer-row" style={{ marginBottom: '18px' }}>
+              <button
+                type="button"
+                className="forgot-link-btn"
+                onClick={() => {
+                  setError('');
+                  setShowForgotPassword(true);
+                }}
+                disabled={loading}
+              >
+                Forgot Password?
+              </button>
+            </div>
+
             <button type="submit" className="btn btn--primary btn--full" disabled={loading}>
               {loading ? <span className="spinner" /> : 'Login'}
             </button>
@@ -190,6 +217,7 @@ export function ManagementLoginPage() {
             </button>
           </p>
         </div>
+        )}
 
         <p style={{ textAlign: 'center', marginTop: 16, fontSize: 13, color: '#6b7280' }}>
           <a href="/login" style={{ color: '#15803d', textDecoration: 'none', fontWeight: 600 }}>
