@@ -1,0 +1,119 @@
+diff --git a/src/pages/admin/FeedLoadPage.tsx b/src/pages/admin/FeedLoadPage.tsx
+index 389f3e5..cd89405 100644
+--- a/src/pages/admin/FeedLoadPage.tsx
++++ b/src/pages/admin/FeedLoadPage.tsx
+@@ -370,6 +370,9 @@ export function FeedLoadPage() {
+ 
+   const handleConfirmEdit = async () => {
+     if (!confirmingEdit || !selectedFarmId) return;
++    // L5: same synchronous guard as add mode; a double click on Confirm must not save twice.
++    if (inFlightRef.current) return;
++    inFlightRef.current = true;
+ 
+     setSubmitting(true);
+     setError('');
+@@ -424,6 +427,7 @@ export function FeedLoadPage() {
+         setError('Failed to update feed load record. Please try again.');
+       }
+     } finally {
++      inFlightRef.current = false;
+       setSubmitting(false);
+     }
+   };
+diff --git a/src/services/userDataService.ts b/src/services/userDataService.ts
+index 71b2f68..2e3cf6f 100644
+--- a/src/services/userDataService.ts
++++ b/src/services/userDataService.ts
+@@ -111,6 +111,17 @@ export async function getActiveFarmers(): Promise<UserDoc[]> {
+   });
+ }
+ 
++// M1 (final audit 2026-12-08): when the backend answers, its decision is final. Falling back to a
++// direct Firestore write on a 4xx/5xx skipped the backend's last-admin/self-deactivation checks,
++// refresh-token revocation, audit logging and farm validation. Only a network failure (no answer)
++// still falls back, as before.
++class BackendRejectedError extends Error {}
++
++async function throwBackendRejection(response: Response, fallbackMessage: string): Promise<never> {
++  const data: any = await response.json().catch(() => ({}));
++  throw new BackendRejectedError(data?.error?.message || data?.message || `${fallbackMessage} (HTTP ${response.status})`);
++}
++
+ export async function updateUserStatus(uid: string, active: boolean): Promise<void> {
+   const user = auth.currentUser;
+   if (user) {
+@@ -128,8 +139,9 @@ export async function updateUserStatus(uid: string, active: boolean): Promise<vo
+       if (response.ok) {
+         return;
+       }
+-      console.warn('[userDataService] Backend updateUserStatus returned status:', response.status, 'falling back to direct Firestore update');
++      await throwBackendRejection(response, 'Failed to update user status');
+     } catch (err: any) {
++      if (err instanceof BackendRejectedError) throw err;
+       console.warn('[userDataService] Backend updateUserStatus failed, falling back to direct Firestore update:', err.message || err);
+     }
+   }
+@@ -379,8 +391,9 @@ export async function updateSupervisorAllocation(uid: string, farmIds: string[])
+       if (response.ok) {
+         return;
+       }
+-      console.warn('[userDataService] Backend updateSupervisorAllocation returned status:', response.status, 'falling back to direct Firestore update');
++      await throwBackendRejection(response, 'Failed to update supervisor farm allocation');
+     } catch (err: any) {
++      if (err instanceof BackendRejectedError) throw err;
+       console.warn('[userDataService] Backend updateSupervisorAllocation failed, falling back to direct Firestore update:', err.message || err);
+     }
+   }
+diff --git a/src/services/userStatusFallback.test.ts b/src/services/userStatusFallback.test.ts
+new file mode 100644
+index 0000000..bb03d2a
+--- /dev/null
++++ b/src/services/userStatusFallback.test.ts
+@@ -0,0 +1,47 @@
++import { describe, it, expect, vi, beforeEach } from 'vitest';
++
++// M1 (final audit 2026-12-08): a backend rejection must never be overridden by a direct Firestore write.
++const update = vi.fn().mockResolvedValue(undefined);
++vi.mock('../config/firebase', () => ({
++  auth: { currentUser: { uid: 'admin1', getIdToken: () => Promise.resolve('tok') } },
++  db: { collection: () => ({ doc: () => ({ update }) }) },
++}));
++
++import { updateUserStatus, updateSupervisorAllocation } from './userDataService';
++
++const respond = (status: number, body: unknown) =>
++  vi.fn().mockResolvedValue({ ok: status < 300, status, json: () => Promise.resolve(body) });
++
++beforeEach(() => update.mockClear());
++
++describe('admin user mutations respect backend decisions', () => {
++  it('backend 400 on deactivation is surfaced and NOT written directly', async () => {
++    globalThis.fetch = respond(400, { error: { message: 'Cannot deactivate the last remaining active administrator.' } }) as any;
++    await expect(updateUserStatus('a2', false)).rejects.toThrow(/last remaining active administrator/);
++    expect(update).not.toHaveBeenCalled();
++  });
++
++  it('backend 500 is surfaced and NOT written directly', async () => {
++    globalThis.fetch = respond(500, {}) as any;
++    await expect(updateUserStatus('u1', false)).rejects.toThrow(/HTTP 500/);
++    expect(update).not.toHaveBeenCalled();
++  });
++
++  it('backend success writes nothing directly', async () => {
++    globalThis.fetch = respond(200, { success: true }) as any;
++    await updateUserStatus('u1', true);
++    expect(update).not.toHaveBeenCalled();
++  });
++
++  it('network failure (no answer) keeps the existing direct-write fallback', async () => {
++    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) as any;
++    await updateUserStatus('u1', true);
++    expect(update).toHaveBeenCalledWith(expect.objectContaining({ active: true }));
++  });
++
++  it('supervisor allocation: backend 400 (unknown farm) is surfaced, no direct write', async () => {
++    globalThis.fetch = respond(400, { error: { message: 'Farm with ID "X" does not exist.' } }) as any;
++    await expect(updateSupervisorAllocation('s1', ['X'])).rejects.toThrow(/does not exist/);
++    expect(update).not.toHaveBeenCalled();
++  });
++});
