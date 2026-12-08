@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../config/api';
 import * as XLSX from 'xlsx';
 import { getAllReports } from './reportDataService';
 import { getAllFarms, type FarmDoc } from './farmDataService';
@@ -97,7 +98,7 @@ export async function exportDailyReportsToExcel(
     const user = auth.currentUser;
     const token = user ? await user.getIdToken() : '';
 
-    const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+    const backendUrl = getApiBaseUrl();
     const requestUrl = `${backendUrl}/api/v1/reports/export-production-curve?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
 
     const response = await fetch(requestUrl, {

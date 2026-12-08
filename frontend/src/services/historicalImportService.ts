@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../config/api';
 import * as XLSX from 'xlsx';
 import { db, auth } from '../config/firebase';
 import { FarmDoc } from './farmDataService';
@@ -1800,7 +1801,7 @@ export async function checkServerConflicts(
   const validRows = rows.filter((r) => r.isValid && !r.isExcluded);
   if (validRows.length === 0) return rows;
 
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+  const backendUrl = getApiBaseUrl();
   const user = auth.currentUser;
 
   // 1. Try Backend API first if user is logged in
@@ -1995,7 +1996,7 @@ export async function executeHistoricalImport(
     throw new Error('No valid rows available to import');
   }
 
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+  const backendUrl = getApiBaseUrl();
   const user = auth.currentUser;
   const sourceFiles = Array.from(new Set(rowsToImport.map((r) => r.fileName)));
   const batchId = `batch_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -2442,7 +2443,7 @@ export async function saveImportBatchRecord(batchRecord: any): Promise<void> {
 // ==========================================
 
 export async function fetchImportBatches(): Promise<any[]> {
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+  const backendUrl = getApiBaseUrl();
   const user = auth.currentUser;
 
   if (user) {
@@ -2572,7 +2573,7 @@ export interface RevertBatchResponse {
 }
 
 export async function fetchRevertPreview(batchId: string, worksheetKey?: string): Promise<RevertPreviewResponse> {
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+  const backendUrl = getApiBaseUrl();
   const user = auth.currentUser;
 
   if (user) {
@@ -2748,7 +2749,7 @@ export async function executeRevertImportBatch(
   confirmationBatchId: string,
   worksheetKey?: string,
 ): Promise<RevertBatchResponse> {
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
+  const backendUrl = getApiBaseUrl();
   const user = auth.currentUser;
 
   if (user) {

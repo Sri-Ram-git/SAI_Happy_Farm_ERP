@@ -26,7 +26,10 @@ export const CreateFarmerSchema = z
       .string()
       .trim()
       .min(1, 'Farm ID is required')
-      .max(50, 'Farm ID must be 50 characters or fewer'),
+      .max(50, 'Farm ID must be 50 characters or fewer')
+      // Used verbatim as a Firestore document ID: "/" would address a sub-path, and
+      // ".", ".." and "__x__" are reserved by Firestore.
+      .regex(/^(?!\.\.?$)(?!__.*__$)[^/]+$/, 'Farm ID cannot contain "/" or be a reserved name'),
     initialBirdCount: z.number().int('Initial bird count must be a whole number').nonnegative('Must be 0 or positive').optional(),
     initialFeedKg: z.number().nonnegative('Must be 0 or positive').optional(),
   })

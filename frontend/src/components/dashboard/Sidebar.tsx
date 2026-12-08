@@ -83,11 +83,9 @@ export function Sidebar({ role, userName }: SidebarProps) {
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
-      await logoutUser();
+      await logoutUser('/management/login');
     } catch (err) {
       console.error('[Sidebar] Logout error:', err);
-    } finally {
-      window.location.href = '/management/login';
     }
   };
 

@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../config/api';
 import { auth, db } from '../config/firebase';
 
 export interface UserDoc {
@@ -108,51 +109,74 @@ export async function getActiveFarmers(): Promise<UserDoc[]> {
   });
 }
 
-export async function updateUserStatus(uid: string, active: boolean): Promise<void> {
-  const user = auth.currentUser;
-  if (user) {
-    try {
-      const idToken = await user.getIdToken();
-      const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-      const response = await fetch(`${backendUrl}/api/v1/admin/users/${uid}/status`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ active }),
-      });
-      if (response.ok) {
-        return;
-      }
-      console.warn('[userDataService] Backend updateUserStatus returned status:', response.status, 'falling back to direct Firestore update');
-    } catch (err: any) {
-      console.warn('[userDataService] Backend updateUserStatus failed, falling back to direct Firestore update:', err.message || err);
-    }
+/**
+ * Error from the backend API. `fields` carries per-field validation messages;
+ * `unreachable` means the request never got a response (network/CORS/server down).
+ */
+export class ApiError extends Error {
+  status: number;
+  fields: Record<string, string>;
+  unreachable: boolean;
+  constructor(message: string, status = 0, fields: Record<string, string> = {}, unreachable = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.fields = fields;
+    this.unreachable = unreachable;
   }
-  await db.collection('users').doc(uid).update({ active, updatedAt: new Date().toISOString() });
+}
+
+/**
+ * Authenticated call to the admin API. A 401 means the backend rejected this session
+ * (expired, revoked or deactivated): the user is signed out so they must re-authenticate.
+ */
+async function adminApiRequest<T = any>(method: string, path: string, body: unknown, fallbackMessage: string): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) throw new ApiError('Your session has ended. Please sign in again.', 401);
+
+  const baseUrl = getApiBaseUrl();
+  const idToken = await user.getIdToken();
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check your connection and try again; if it persists, the backend service may be down.', 0, {}, true);
+  }
+
+  const data: any = await response.json().catch(() => null);
+
+  if (response.status === 401) {
+    try { await auth.signOut(); } catch { /* already signed out */ }
+    throw new ApiError('Your session has expired. Please sign in again.', 401);
+  }
+  if (!response.ok) {
+    const message = data?.error?.message || data?.message || `${fallbackMessage} (HTTP ${response.status})`;
+    throw new ApiError(message, response.status, data?.error?.fields || {});
+  }
+  return (data?.data ?? data) as T;
+}
+
+export async function updateUserStatus(uid: string, active: boolean): Promise<void> {
+  try {
+    await adminApiRequest('PATCH', `/api/v1/admin/users/${encodeURIComponent(uid)}/status`, { active }, 'Failed to update user status');
+  } catch (err) {
+    // Only when the backend cannot be reached at all do we fall back to a direct write
+    // (still enforced by Firestore rules: admin only). A backend *rejection* (e.g. last
+    // active admin, self-deactivation) is a business-rule decision and must never be bypassed.
+    if (!(err instanceof ApiError) || !err.unreachable) throw err;
+    if (!active && uid === auth.currentUser?.uid) throw err;
+    console.warn('[userDataService] Backend unreachable; applying status change directly in Firestore');
+    await db.collection('users').doc(uid).update({ active, updatedAt: new Date().toISOString() });
+  }
 }
 
 export async function deleteUserAccount(uid: string): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
-
-  const idToken = await user.getIdToken();
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-
-  const response = await fetch(`${backendUrl}/api/v1/admin/users/${uid}`, {
-    method: 'DELETE',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${idToken}`,
-    },
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const errorMessage = data?.error?.message || data?.message || 'Failed to delete user account';
-    throw new Error(errorMessage);
-  }
+  await adminApiRequest('DELETE', `/api/v1/admin/users/${encodeURIComponent(uid)}`, undefined, 'Failed to delete user account');
 }
 
 export function subscribeToAllUsers(callback: (users: UserDoc[]) => void): () => void {
@@ -222,33 +246,7 @@ export interface CreateFarmerResult {
 }
 
 export async function createFarmer(payload: CreateFarmerPayload): Promise<CreateFarmerResult> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
-
-  const idToken = await user.getIdToken();
-
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-
-  const response = await fetch(`${backendUrl}/api/v1/admin/users/farmer`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    const errorMessage = data?.error?.message || 'Failed to create farmer';
-    const errorFields = data?.error?.fields || {};
-    const error: Error & { fields?: Record<string, string> } = new Error(errorMessage);
-    error.fields = errorFields;
-    throw error;
-  }
-
-  return data.data;
+  return adminApiRequest<CreateFarmerResult>('POST', '/api/v1/admin/users/farmer', payload, 'Failed to create farmer');
 }
 
 export interface CreateSupervisorPayload {
@@ -260,32 +258,7 @@ export interface CreateSupervisorPayload {
 }
 
 export async function createSupervisor(payload: CreateSupervisorPayload): Promise<CreateFarmerResult> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
-
-  const idToken = await user.getIdToken();
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-
-  const response = await fetch(`${backendUrl}/api/v1/admin/users/supervisor`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    const errorMessage = data?.error?.message || 'Failed to create supervisor';
-    const errorFields = data?.error?.fields || {};
-    const error: Error & { fields?: Record<string, string> } = new Error(errorMessage);
-    error.fields = errorFields;
-    throw error;
-  }
-
-  return data.data;
+  return adminApiRequest<CreateFarmerResult>('POST', '/api/v1/admin/users/supervisor', payload, 'Failed to create supervisor');
 }
 
 export interface CreateAdminPayload {
@@ -296,61 +269,17 @@ export interface CreateAdminPayload {
 }
 
 export async function createAdmin(payload: CreateAdminPayload): Promise<CreateFarmerResult> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
-
-  const idToken = await user.getIdToken();
-  const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-
-  const response = await fetch(`${backendUrl}/api/v1/admin/users/admin`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    const errorMessage = data?.error?.message || 'Failed to create admin';
-    const errorFields = data?.error?.fields || {};
-    const error: Error & { fields?: Record<string, string> } = new Error(errorMessage);
-    error.fields = errorFields;
-    throw error;
-  }
-
-  return data.data;
+  return adminApiRequest<CreateFarmerResult>('POST', '/api/v1/admin/users/admin', payload, 'Failed to create admin');
 }
 
 export async function updateSupervisorAllocation(uid: string, farmIds: string[]): Promise<void> {
-  const user = auth.currentUser;
-  if (user) {
-    try {
-      const idToken = await user.getIdToken();
-      const backendUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000';
-      const response = await fetch(`${backendUrl}/api/v1/admin/users/supervisor/${uid}/farms`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ farmIds }),
-      });
-      if (response.ok) {
-        return;
-      }
-      console.warn('[userDataService] Backend updateSupervisorAllocation returned status:', response.status, 'falling back to direct Firestore update');
-    } catch (err: any) {
-      console.warn('[userDataService] Backend updateSupervisorAllocation failed, falling back to direct Firestore update:', err.message || err);
-    }
+  const uniqueFarmIds = Array.from(new Set(farmIds));
+  try {
+    await adminApiRequest('PATCH', `/api/v1/admin/users/supervisor/${encodeURIComponent(uid)}/farms`, { farmIds: uniqueFarmIds }, 'Failed to update supervisor farms');
+  } catch (err) {
+    // Same policy as updateUserStatus: never bypass a backend rejection.
+    if (!(err instanceof ApiError) || !err.unreachable) throw err;
+    console.warn('[userDataService] Backend unreachable; applying farm allocation directly in Firestore');
+    await db.collection('users').doc(uid).update({ farmIds: uniqueFarmIds, updatedAt: new Date().toISOString() });
   }
-
-  // Firestore direct fallback (partial update ONLY)
-  await db.collection('users').doc(uid).update({
-    farmIds: Array.from(new Set(farmIds)),
-    updatedAt: new Date().toISOString(),
-  });
 }
-

@@ -1,9 +1,27 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { Eye, EyeOff } from 'lucide-react';
 import { getUserByUid } from '../../services/userDataService';
 import { normalizeRole } from '../../utils/normalizeRole';
 import { auth } from '../../config/firebase';
+
+// Right after sign-in the first Firestore read can be rejected or stall while the new
+// credentials propagate to the tab that owns the Firestore connection (multi-tab
+// persistence). Reading one's own profile is always permitted, so retry briefly.
+async function getOwnProfileWithRetry(uid: string, attempts = 4) {
+  let lastErr: any;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await getUserByUid(uid);
+    } catch (err: any) {
+      lastErr = err;
+      if (err?.code !== 'permission-denied' && err?.code !== 'unavailable') throw err;
+      await new Promise((resolve) => setTimeout(resolve, 750 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
 
 export function ManagementLoginPage() {
   const [activeTab, setActiveTab] = useState<'supervisor' | 'admin'>('supervisor');
@@ -13,6 +31,16 @@ export function ManagementLoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { isAuthenticated, role } = useAuth();
+
+  // Already signed in (e.g. in another tab) as management: go to the dashboard instead of
+  // showing a login form for a live session. Skipped while this form is submitting,
+  // because handleLogin itself validates the role and signs out on mismatch.
+  useEffect(() => {
+    if (!loading && isAuthenticated && (role === 'admin' || role === 'supervisor')) {
+      navigate(role === 'admin' ? '/admin' : '/supervisor', { replace: true });
+    }
+  }, [loading, isAuthenticated, role, navigate]);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -25,7 +53,7 @@ export function ManagementLoginPage() {
 
       let profile;
       try {
-        profile = await getUserByUid(uid);
+        profile = await getOwnProfileWithRetry(uid);
       } catch (fsErr: any) {
         console.error('[ManagementLogin] Firestore read error:', fsErr);
         await auth.signOut();

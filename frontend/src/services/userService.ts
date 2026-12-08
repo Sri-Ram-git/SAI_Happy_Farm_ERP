@@ -11,41 +11,49 @@ export interface UserProfile {
   createdAt?: any;
 }
 
+function normalizeUserProfile(uid: string, raw: any): UserProfile {
+  const farmIds = Array.isArray(raw.farmIds)
+    ? raw.farmIds
+    : Array.isArray(raw.farmID)
+      ? raw.farmID
+      : [];
+  const createdat = raw.createdat ?? raw.createdAt ?? raw.created_at ?? null;
+  return {
+    uid,
+    active: raw.active === true,
+    email: raw.email ?? '',
+    role: raw.role ?? null,
+    farmIds,
+    name: raw.name ?? raw.email ?? '',
+    createdat,
+    createdAt: createdat,
+  };
+}
+
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
-  console.log('[UserProfile] LOOKING FOR DOCUMENT: users/' + uid);
   try {
     const snap = await db.collection('users').doc(uid).get();
-    console.log('[UserProfile] DOCUMENT EXISTS:', snap.exists);
     if (!snap.exists) return null;
-
-    const raw = snap.data();
-    console.log('[UserProfile] DOCUMENT DATA:', JSON.stringify(raw));
-
-    const isActive = raw.active === true;
-    const role = raw.role ?? null;
-    const farmIds = Array.isArray(raw.farmIds)
-      ? raw.farmIds
-      : Array.isArray(raw.farmID)
-        ? raw.farmID
-        : [];
-
-    const createdat = raw.createdat ?? raw.createdAt ?? raw.created_at ?? null;
-
-    const normalized: UserProfile = {
-      uid,
-      active: isActive,
-      email: raw.email ?? '',
-      role: role,
-      farmIds: farmIds,
-      name: raw.name ?? raw.email ?? '',
-      createdat,
-      createdAt: createdat,
-    };
-
-    console.log('[UserProfile] NORMALIZED:', JSON.stringify(normalized));
-    return normalized;
+    return normalizeUserProfile(uid, snap.data());
   } catch (err: any) {
     console.error('[UserProfile] FIRESTORE ERROR:', err.code, err.message);
     throw err;
   }
+}
+
+/**
+ * Live subscription to the signed-in user's profile document. Role, active and
+ * farm-assignment changes made by an admin reach the client immediately, so
+ * route guards and dashboards always evaluate current permissions.
+ * `onProfile(null)` means the document no longer exists.
+ */
+export function subscribeToUserProfile(
+  uid: string,
+  onProfile: (profile: UserProfile | null) => void,
+  onError: (err: any) => void,
+): () => void {
+  return db.collection('users').doc(uid).onSnapshot(
+    (snap: any) => onProfile(snap.exists ? normalizeUserProfile(uid, snap.data()) : null),
+    (err: any) => onError(err),
+  );
 }
