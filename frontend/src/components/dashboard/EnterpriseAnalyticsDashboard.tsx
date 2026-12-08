@@ -8,7 +8,7 @@ import { type ReportDoc } from '../../services/reportDataService';
 import { type FarmDoc, subscribeToFarms } from '../../services/farmDataService';
 import { type UserDoc, subscribeToAllUsers } from '../../services/userDataService';
 import { type BirdInventory, subscribeToAllBirdInventories } from '../../services/inventoryService';
-import { type FlockDoc, subscribeToAllFlocks } from '../../services/flockDataService';
+import { type FlockDoc, subscribeToAllFlocks, subscribeToFlocksByFarms } from '../../services/flockDataService';
 import { DashboardMetricDetailModal } from './DashboardMetricDetailModal';
 import { ExportReportsCard } from './ExportReportsCard';
 import { NotificationBell } from './NotificationBell';
@@ -257,7 +257,7 @@ export function EnterpriseAnalyticsDashboard({ role, variant = 'full' }: Enterpr
   const endDate = getIstDate();
 
   // Load report data based on role scoping
-  const allReportsQuery = useAllDailyReports(startDate, endDate);
+  const allReportsQuery = useAllDailyReports(startDate, endDate, role === 'admin');
   const supervisorReportsQuery = useDailyReportsByFarms(assignedFarmIds ?? [], startDate, endDate);
 
   const rawReports = role === 'admin' ? allReportsQuery.reports : supervisorReportsQuery.reports;
@@ -291,14 +291,10 @@ export function EnterpriseAnalyticsDashboard({ role, variant = 'full' }: Enterpr
     });
     unsubRefs.current.push(unsubUsers);
 
-    const unsubFlocks = subscribeToAllFlocks((flks) => {
-      let filtered = flks;
-      if (role === 'supervisor') {
-        const farmSet = new Set(assignedFarmIds || []);
-        filtered = flks.filter((f) => farmSet.has(f.farmId));
-      }
-      setFlocks(filtered);
-    });
+    // Admins list all flocks; everyone else must query only their assigned farms (rules).
+    const unsubFlocks = role === 'admin'
+      ? subscribeToAllFlocks(setFlocks)
+      : subscribeToFlocksByFarms(assignedFarmIds || [], setFlocks);
     unsubRefs.current.push(unsubFlocks);
 
     return () => {

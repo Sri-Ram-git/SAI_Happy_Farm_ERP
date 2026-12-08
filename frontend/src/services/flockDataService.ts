@@ -92,6 +92,33 @@ export function subscribeToAllFlocks(callback: (flocks: FlockDoc[]) => void): ()
   );
 }
 
+/**
+ * Flocks for specific farms (supervisors/farmers). Firestore rules only allow non-admins
+ * to list flocks of assigned farms, so the farmId filter must be in the query itself.
+ */
+export function subscribeToFlocksByFarms(farmIds: string[], callback: (flocks: FlockDoc[]) => void): () => void {
+  const unique = Array.from(new Set(farmIds.filter(Boolean)));
+  if (unique.length === 0) {
+    callback([]);
+    return () => {};
+  }
+  const byQuery: FlockDoc[][] = [];
+  const unsubs: Array<() => void> = [];
+  for (let i = 0; i < unique.length; i += 30) {
+    const idx = byQuery.push([]) - 1;
+    unsubs.push(db.collection('flocks').where('farmId', 'in', unique.slice(i, i + 30)).onSnapshot(
+      (snap: any) => {
+        byQuery[idx] = snap.docs.map((doc: any) => ({ flockId: doc.id, ...doc.data() } as FlockDoc));
+        callback(byQuery.flat().sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')));
+      },
+      (err: any) => {
+        console.error('[flockDataService] subscribeToFlocksByFarms error:', err.message || err);
+      },
+    ));
+  }
+  return () => unsubs.forEach((u) => u());
+}
+
 export async function createFlock(data: {
   farmId: string;
   flockName?: string;

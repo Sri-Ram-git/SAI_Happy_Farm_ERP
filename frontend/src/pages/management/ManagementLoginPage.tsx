@@ -13,7 +13,8 @@ async function getOwnProfileWithRetry(uid: string, attempts = 4) {
   let lastErr: any;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await getUserByUid(uid);
+      // Server copy only: a login decision must never rest on a stale cached profile.
+      return await getUserByUid(uid, { source: 'server' });
     } catch (err: any) {
       lastErr = err;
       if (err?.code !== 'permission-denied' && err?.code !== 'unavailable') throw err;

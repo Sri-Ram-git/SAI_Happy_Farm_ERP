@@ -12,8 +12,8 @@ export interface UserDoc {
   createdAt?: any;
 }
 
-export async function getUserByUid(uid: string): Promise<UserDoc | null> {
-  const doc = await db.collection('users').doc(uid).get();
+export async function getUserByUid(uid: string, options?: { source?: 'server' | 'cache' | 'default' }): Promise<UserDoc | null> {
+  const doc = await db.collection('users').doc(uid).get(options);
   if (!doc.exists) return null;
   const data = doc.data();
   const createdat = data.createdat ?? data.createdAt ?? data.created_at ?? null;

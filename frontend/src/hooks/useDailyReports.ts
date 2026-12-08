@@ -14,7 +14,8 @@ interface UseDailyReportsResult {
   refetch: () => void;
 }
 
-export function useAllDailyReports(startDate: string, endDate: string): UseDailyReportsResult {
+/** Admin-only (all farms). Pass enabled=false for other roles: Firestore rules reject it. */
+export function useAllDailyReports(startDate: string, endDate: string, enabled = true): UseDailyReportsResult {
   const [reports, setReports] = useState<ReportDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +26,12 @@ export function useAllDailyReports(startDate: string, endDate: string): UseDaily
   useEffect(() => {
     mountedRef.current = true;
     gotDataRef.current = false;
+    if (!enabled) {
+      setReports([]);
+      setLoading(false);
+      setError(null);
+      return () => { mountedRef.current = false; };
+    }
     setLoading(true);
     setError(null);
 
@@ -53,7 +60,7 @@ export function useAllDailyReports(startDate: string, endDate: string): UseDaily
       mountedRef.current = false;
       unsub();
     };
-  }, [startDate, endDate]);
+  }, [startDate, endDate, enabled]);
 
   return { reports, loading, error, lastUpdated, refetch: () => {} };
 }

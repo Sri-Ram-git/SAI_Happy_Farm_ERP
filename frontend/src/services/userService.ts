@@ -49,11 +49,17 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
  */
 export function subscribeToUserProfile(
   uid: string,
-  onProfile: (profile: UserProfile | null) => void,
+  onProfile: (profile: UserProfile | null, fromCache: boolean) => void,
   onError: (err: any) => void,
 ): () => void {
+  // includeMetadataChanges: also deliver the server-confirmed copy when its data equals
+  // the cached one, so callers always learn when the profile has been verified.
   return db.collection('users').doc(uid).onSnapshot(
-    (snap: any) => onProfile(snap.exists ? normalizeUserProfile(uid, snap.data()) : null),
+    { includeMetadataChanges: true },
+    (snap: any) => onProfile(
+      snap.exists ? normalizeUserProfile(uid, snap.data()) : null,
+      snap.metadata?.fromCache === true,
+    ),
     (err: any) => onError(err),
   );
 }

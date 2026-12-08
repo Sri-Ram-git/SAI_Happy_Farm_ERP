@@ -40,39 +40,61 @@ export function isParentDoc(data: Record<string, unknown>): boolean {
   return false;
 }
 
+// Firestore 'in' filters accept at most 30 values.
+const IN_QUERY_LIMIT = 30;
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * dailyLogs queries for the caller's scope. Firestore rules only allow non-admins to list
+ * reports for farms they are assigned to, and rules cannot see client-side filtering, so
+ * farm-scoped callers MUST filter by farmId in the query itself (an unscoped query is
+ * rejected outright). Admins (farmIds undefined) query the whole collection group.
+ */
+function dailyLogsQueries(farmIds?: string[]): any[] {
+  if (farmIds === undefined) return [db.collectionGroup('dailyLogs')];
+  const unique = Array.from(new Set(farmIds.filter(Boolean)));
+  return chunk(unique, IN_QUERY_LIMIT).map((ids) =>
+    db.collectionGroup('dailyLogs').where('farmId', 'in', ids),
+  );
+}
+
+function reportFromDoc(d: any): NormalizedReport | null {
+  const data = d.data();
+  if (isParentDoc(data)) return null;
+  const pathStr = d.ref.path || '';
+  const parts = pathStr.split('/');
+  let userIdOverride: string | undefined;
+  if (parts.length >= 4 && parts[parts.length - 3] === 'dailyReports') {
+    userIdOverride = parts[parts.length - 2];
+  }
+  return normalizeReport(d.id, data, userIdOverride, pathStr);
+}
+
 async function fetchNewFormatReports(
   startDate: string,
   endDate: string,
   farmIds?: string[],
 ): Promise<NormalizedReport[]> {
   try {
-    const snap = await db.collectionGroup('dailyLogs').get();
-    let reports: NormalizedReport[] = [];
-    snap.docs.forEach((d: any) => {
-      const data = d.data();
-      if (isParentDoc(data)) return;
-      const pathStr = d.ref.path || '';
-      const parts = pathStr.split('/');
-      let userIdOverride: string | undefined;
-      if (parts.length >= 4 && parts[parts.length - 3] === 'dailyReports') {
-        userIdOverride = parts[parts.length - 2];
-      }
-      
-      const r = normalizeReport(d.id, data, userIdOverride, pathStr);
-      if (r.submissionDate && r.submissionDate >= startDate && r.submissionDate <= endDate) {
-        console.log(`[Daily Report Loaded] Path: ${pathStr}`);
-        reports.push(r);
-      }
-    });
-
-    if (farmIds && farmIds.length > 0) {
-      const farmSet = new Set(farmIds);
-      reports = reports.filter((r) => farmSet.has(r.farmId));
-    }
-
+    const queries = dailyLogsQueries(farmIds);
+    if (queries.length === 0) return [];
+    const snaps = await Promise.all(queries.map((q) => q.get()));
+    const reports: NormalizedReport[] = [];
+    const farmSet = farmIds ? new Set(farmIds) : null;
+    snaps.forEach((snap: any) => snap.docs.forEach((d: any) => {
+      const r = reportFromDoc(d);
+      if (!r || !r.submissionDate || r.submissionDate < startDate || r.submissionDate > endDate) return;
+      if (farmSet && !farmSet.has(r.farmId)) return;
+      reports.push(r);
+    }));
     return reports;
   } catch (err: any) {
-    console.error('[reportDataService] collectionGroup(dailyLogs) query FAILED:', err.message || err);
+    console.error('[reportDataService] dailyLogs query FAILED:', err.message || err);
     return [];
   }
 }
@@ -86,71 +108,66 @@ async function fetchAllReportsMerged(
   return dedupeAndSort(newReports);
 }
 
+function subscribeToDailyLogs(
+  farmIds: string[] | undefined,
+  startDate: string,
+  endDate: string,
+  callback: (reports: NormalizedReport[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  const queries = dailyLogsQueries(farmIds);
+  if (queries.length === 0) {
+    callback([]);
+    return () => {};
+  }
+
+  // Keyed by full document path: unique across users and across the per-chunk listeners.
+  const allReports = new Map<string, NormalizedReport>();
+  const farmSet = farmIds ? new Set(farmIds) : null;
+  const emit = () => {
+    const filtered = Array.from(allReports.values()).filter(
+      (r) => r.submissionDate >= startDate && r.submissionDate <= endDate && (!farmSet || farmSet.has(r.farmId)),
+    );
+    callback(dedupeAndSort(filtered));
+  };
+
+  const unsubs: Array<() => void> = [];
+  try {
+    for (const q of queries) {
+      unsubs.push(q.onSnapshot(
+        (snap: any) => {
+          for (const docChange of snap.docChanges()) {
+            const key = docChange.doc.ref.path || '';
+            if (docChange.type === 'removed') {
+              allReports.delete(key);
+              continue;
+            }
+            const report = reportFromDoc(docChange.doc);
+            if (report && report.submissionDate) allReports.set(key, report);
+          }
+          emit();
+        },
+        (err: any) => {
+          console.error('[reportDataService] dailyLogs listener error:', err.code || '', err.message || err);
+          onError?.(err);
+        },
+      ));
+    }
+  } catch (err: any) {
+    console.error('[reportDataService] dailyLogs listener creation error:', err);
+    onError?.(err instanceof Error ? err : new Error(String(err)));
+  }
+  return () => unsubs.forEach((u) => u());
+}
+
+/** Admin only: every farm's reports. Non-admins must use the farm-scoped variants. */
 export function subscribeToAllDailyReports(
   startDate: string,
   endDate: string,
   callback: (reports: NormalizedReport[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const allReports = new Map<string, NormalizedReport>();
-
-  const emit = () => {
-    const filtered = Array.from(allReports.values()).filter(
-      (r) => r.submissionDate >= startDate && r.submissionDate <= endDate
-    );
-    callback(dedupeAndSort(filtered));
-  };
-
-  // Single collectionGroup listener covers ALL dailyLogs across all users.
-  // Using doc.ref.path as the Map key guarantees uniqueness across users
-  // (path = "dailyReports/{userId}/dailyLogs/{date}_{flockId}").
-  try {
-    const unsub = db.collectionGroup('dailyLogs').onSnapshot(
-      (snap: any) => {
-        for (const docChange of snap.docChanges()) {
-          const data = docChange.doc.data();
-          if (isParentDoc(data)) continue;
-          
-          const pathStr = docChange.doc.ref.path || '';
-          const parts = pathStr.split('/');
-          let userIdOverride: string | undefined;
-          if (parts.length >= 4 && parts[parts.length - 3] === 'dailyReports') {
-            userIdOverride = parts[parts.length - 2];
-          }
-
-          const report = normalizeReport(docChange.doc.id, data, userIdOverride, pathStr);
-          if (!report.submissionDate) continue;
-
-          console.log(`[Daily Report Loaded] Path: ${pathStr}`);
-
-          // Use full document path as key to avoid cross-user collisions.
-          const key = pathStr;
-          if (docChange.type === 'removed') {
-            allReports.delete(key);
-          } else {
-            allReports.set(key, report);
-          }
-        }
-        console.log(`[reportDataService] collectionGroup snapshot received: ${allReports.size} documents tracked`);
-        emit();
-      },
-      (err: any) => {
-        console.error('[reportDataService] collectionGroup(dailyLogs) listener error:', err.message || err);
-        if (err.message && err.message.includes('index')) {
-          console.error('[reportDataService] This error likely means a Firestore collection group index is required. Check the Firebase Console → Firestore → Indexes.');
-        }
-        onError?.(err);
-      }
-    );
-
-    return () => {
-      unsub();
-    };
-  } catch (err: any) {
-    console.error('[reportDataService] collectionGroup listener creation error:', err);
-    onError?.(err instanceof Error ? err : new Error(String(err)));
-    return () => {};
-  }
+  return subscribeToDailyLogs(undefined, startDate, endDate, callback, onError);
 }
 
 export function subscribeToDailyReportsByFarms(
@@ -160,21 +177,7 @@ export function subscribeToDailyReportsByFarms(
   callback: (reports: NormalizedReport[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  if (farmIds.length === 0) {
-    callback([]);
-    return () => {};
-  }
-
-  const farmSet = new Set(farmIds);
-  return subscribeToAllDailyReports(
-    startDate,
-    endDate,
-    (all) => {
-      const filtered = all.filter((r) => farmSet.has(r.farmId));
-      callback(filtered);
-    },
-    onError
-  );
+  return subscribeToDailyLogs(farmIds, startDate, endDate, callback, onError);
 }
 
 export function subscribeToDailyReportsByFarm(

@@ -91,9 +91,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const uid: string = user.uid;
       stopProfileListener = subscribeToUserProfile(
         uid,
-        (profile) => {
+        (profile, fromCache) => {
           // Ignore events for a user that is no longer the signed-in one.
           if (!mountedRef.current || currentUid !== uid) return;
+
+          // A cached copy may be stale (e.g. the account was deactivated and later
+          // reactivated, or its role changed). It may grant access so the app works
+          // offline (Firestore rules still check every request server-side), but only a
+          // server-confirmed snapshot may REJECT the session; otherwise a stale cache would
+          // sign the user out before the current server copy can arrive, on every login.
+          const valid = profile !== null && profile.active === true &&
+            Object.prototype.hasOwnProperty.call(ROLE_ROUTES, normalizeRole(profile.role) || '') &&
+            !(normalizeRole(profile.role) === 'farmer' && profile.farmIds.length === 0);
+          if (fromCache && !valid) return;
 
           if (!profile) {
             void rejectSession('User profile not found. Please contact the administrator.');
