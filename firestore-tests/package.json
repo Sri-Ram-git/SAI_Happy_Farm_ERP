@@ -1,0 +1,14 @@
+{
+  "name": "happy-farm-firestore-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Firestore security rules regression suite (local emulator only, demo-* project id).",
+  "scripts": {
+    "test": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-happyfarm-rules \"node --test --test-concurrency=1 rules.emulator.test.mjs\"",
+    "test:attached": "node --test --test-concurrency=1 rules.emulator.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "3.0.4",
+    "firebase": "10.14.1"
+  }
+}
