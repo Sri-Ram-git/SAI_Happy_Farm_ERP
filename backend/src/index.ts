@@ -11,6 +11,7 @@ import reportsRouter from './routes/reports.routes';
 import farmsRouter from './routes/farms.routes';
 import adminRouter from './routes/admin.routes';
 import flockRouter from './routes/flock.routes';
+import { createHealthRouter } from './routes/health.routes';
 import { logger } from './utils/logger';
 
 function createApp(): express.Express {
@@ -55,6 +56,10 @@ function createApp(): express.Express {
     req.requestId = generateRequestId();
     next();
   });
+
+  // Registered before the rate limiter: uptime-monitor probes must never
+  // consume (or be blocked by) the API rate-limit budget.
+  app.use(createHealthRouter());
 
   app.use(rateLimitMiddleware);
 
