@@ -1,6 +1,6 @@
 # SEC-26: Firestore rules for the notification inbox, device tokens and sent campaigns
 
-Status: **local only. Not deployed, not pushed.** Branch `security/inbox-rules-20261209`, based on the deployed ruleset `38f9f8e6` (identical to `firestore.rules` at 251b6a0).
+Status: **not deployed.** Branch `security/inbox-rules-20261209`. `firestore.rules` is the live ruleset `3b959894` (deployed 2026-12-08 17:06 UTC, committed as 8d86e73, includes AUD-1 and AUD-2) plus the SEC-26 block only. The first version (8ec6545) was written on the older ruleset `38f9f8e6` and was rebased in 042d10e so deploying it does not undo AUD-1/AUD-2.
 
 ## Collections and access patterns (inspected 2026-12-09)
 
@@ -32,6 +32,17 @@ Marking an item read goes through `PATCH /api/v1/notifications/inbox/:id/read`; 
 
 ## Test evidence (Firestore emulator, firebase-tools, project `demo-happyfarm-rules`)
 
+### Final: live rules 3b959894 + SEC-26 (this branch)
+
+| Suite | This branch | Live rules 3b959894 |
+|---|---|---|
+| `inbox-rules` (77) | **77 pass, 0 fail, 0 skipped** | 65 pass, 12 fail (the 12 ALLOW cases) |
+| `alert-path` (7) | 7 pass | 7 pass |
+| `prod-p0` (32) | 32 pass | 32 pass |
+| `rules` (96) | 60 pass, 36 fail | 60 pass, 36 fail, identical failing set |
+
+### First version, on the older ruleset 38f9f8e6
+
 | Suite | New rules | Deployed rules (control) |
 |---|---|---|
 | `inbox-rules.emulator.test.mjs` (new, 77) | **77 pass, 0 fail, 0 skipped** | 65 pass, 12 fail (exactly the 12 ALLOW cases: deployed rules refuse everything here) |
@@ -41,7 +52,7 @@ Marking an item read goes through `PATCH /api/v1/notifications/inbox/:id/read`; 
 
 The new rules change nothing outside the new match blocks: the existing 128 tests give identical results on both rule sets.
 
-## Finding: threshold alerts from farmers and supervisors are refused in production
+## Finding (fixed by AUD-2 on 2026-12-08 17:06 UTC): threshold alerts from farmers and supervisors were refused
 
 The frontend writes alerts in a transaction that first reads `notifications/{id}` (`commitNotificationWrites`). The deployed read rule allows only admins and assigned supervisors, and a read of a not-yet-existing alert fails for supervisors too (the rule reads `resource.data.farmId` on a missing document). So the transaction is refused for:
 - farmer report submission (`daily_report`) and feed changes (`feed_inventory`), and
@@ -58,3 +69,9 @@ Production (read-only queries, 2026-12-09): 33 alerts in total, 31 `missing_repo
 - `system_settings/notification_routing` does not exist (defaults apply).
 
 The inbox and MSG91 SMS are separate systems. The inbox is filled only by manual sends (`POST /api/v1/notifications/send`); threshold alerts never create inbox items. The inbox currently holds 0 items and 0 campaigns.
+
+## Update 2026-12-09
+
+- AUD-2 (live ruleset 3b959894) allows the alert transaction's read, and `alert-path` now passes 7/7 against the live rules. No report-generated alert has been seen in production yet: only one report was submitted since 2026-12-08, before AUD-2 went live.
+- AUD-2 allows `get` of a missing alert but denies an existing alert on another farm. Alert IDs follow `type_farm_date`, so a farmer can tell whether another farm had a given alert on a given day (existence only, no content). Low severity; found by reading the rule, not tested.
+- SMS: `notification_deliveries` still has 0 documents, so the MSG91 worker is still not sending in production.
