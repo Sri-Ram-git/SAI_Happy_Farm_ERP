@@ -183,11 +183,30 @@ service cloud.firestore {
 
     // Daily Report Locks (Duplicate Prevention)
     match /dailyReportLocks/{lockId} {
+      // AUD-1: non-admins only write weekly metrics locks (reportService), and only under
+      // their own farm's id. Daily/import locks are written by Admin SDK or admin import.
+      function isOwnFarmWeeklyLockId(farmId) {
+        return lockId.matches('^weekly_' + farmId + '_W[0-9]+$');
+      }
+
       allow read: if isAuthenticated() && isUserActive() && (
         isAdmin() ||
         (resource.data.farmId != null && hasFarmAccess(resource.data.farmId))
       );
-      allow create, update: if isAuthenticated() && isUserActive() && (isAdmin() || hasFarmAccess(request.resource.data.farmId));
+      allow create: if isAuthenticated() && isUserActive() && (
+        isAdmin() || (
+          hasFarmAccess(request.resource.data.farmId) &&
+          isOwnFarmWeeklyLockId(request.resource.data.farmId)
+        )
+      );
+      allow update: if isAuthenticated() && isUserActive() && (
+        isAdmin() || (
+          resource.data.get('farmId', null) != null &&
+          request.resource.data.farmId == resource.data.farmId &&
+          hasFarmAccess(resource.data.farmId) &&
+          isOwnFarmWeeklyLockId(resource.data.farmId)
+        )
+      );
       allow delete: if isAdmin();
     }
 
@@ -372,18 +391,32 @@ service cloud.firestore {
           isSupervisorReadByUpdate()
         );
 
-      // Read: Admin or Supervisor assigned to the farm
-      allow read: if isAuthenticated() && isUserActive() && (
+      // List: Admin or Supervisor assigned to the farm
+      allow list: if isAuthenticated() && isUserActive() && (
         isAdmin() || (
           hasRole('supervisor') &&
           resource.data.farmId in getUserData().farmIds
         )
       );
 
+      // Get (AUD-2): notificationService creates alerts in a transaction that first reads the
+      // deterministic id. A non-existent doc has no farmId, so without the null guard every
+      // farmer/supervisor alert transaction was denied. Reading a missing doc reveals nothing.
+      // Farmers may also get report/feed alerts of their own farm (derived from their own data),
+      // so a resubmission whose alert already exists stays a no-op instead of failing the batch.
+      allow get: if isAuthenticated() && isUserActive() && (
+        isAdmin() ||
+        (resource == null && (hasRole('supervisor') || hasRole('farmer'))) ||
+        (resource != null && hasRole('supervisor') &&
+          resource.data.farmId in getUserData().farmIds) ||
+        (resource != null && hasRole('farmer') &&
+          resource.data.farmId in getUserData().farmIds &&
+          resource.data.get('source', '') in ['daily_report', 'feed_inventory'])
+      );
+
       // Delete: Denied for all roles (notifications are permanent historical audit records and must never be deleted)
       allow delete: if false;
     }
-
     // ------------------------------------------------------------------
     // SEC-26: notification inbox, device tokens, sent campaigns and the
     // backend-owned SMS collections. The backend writes all of these with the
