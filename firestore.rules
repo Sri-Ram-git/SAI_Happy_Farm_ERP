@@ -383,5 +383,49 @@ service cloud.firestore {
       // Delete: Denied for all roles (notifications are permanent historical audit records and must never be deleted)
       allow delete: if false;
     }
+
+    // ------------------------------------------------------------------
+    // SEC-26: notification inbox, device tokens, sent campaigns and the
+    // backend-owned SMS collections. The backend writes all of these with the
+    // Admin SDK (which bypasses rules); clients get the least access possible.
+    // ------------------------------------------------------------------
+
+    // Per-user inbox. Items are written per recipient by the backend, which
+    // chooses recipients by role and farm, so owner-only access is the farm
+    // isolation boundary. Clients mark items read through the backend API.
+    match /userNotifications/{userId} {
+      allow read, write: if false;
+
+      match /items/{itemId} {
+        allow get, list: if isOwner(userId) && isUserActive();
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Push device tokens are credentials: no client access. Clients register
+    // and remove them through POST/DELETE /api/v1/notifications/tokens.
+    match /users/{userId}/fcmTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    // Sent campaigns: admins read all; a supervisor reads only campaigns they
+    // sent (list queries must filter where('senderUid', '==', uid)).
+    // Farmers have no access. Only the backend writes.
+    match /notificationCampaigns/{campaignId} {
+      allow get, list: if isAdmin() ||
+        (hasRole('supervisor') && resource.data.senderUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // MSG91 SMS state: backend only (previously denied by default; now explicit).
+    match /system_settings/{settingId} {
+      allow read, write: if false;
+    }
+    match /notification_deliveries/{deliveryId} {
+      allow read, write: if false;
+    }
+    match /notification_sms_quota/{quotaId} {
+      allow read, write: if false;
+    }
   }
 }
